@@ -50,15 +50,21 @@ class HeaderGenerator(RDLListener):
                 for node in top_nodes:
                     addr = node.raw_absolute_address + self.ds.inst_offset
                     type_name = utils.get_struct_name(self.ds, node, node)
+                    # kwf() here too. These emit `#define <name> ...`, and the
+                    # macro name is an identifier like any other -- an addrmap
+                    # instance named "template" or "_Bool" produced a header that
+                    # does not compile, while the struct member for the same
+                    # instance was correctly suffixed. Using the same filter keeps
+                    # the macro name consistent with the member name.
                     if node.is_array:
                         if len(node.array_dimensions) > 1:
                             node.env.msg.fatal(
                                 f"C header generator does not support instance defines for multi-dimensional arrays: {node.inst_name}{node.array_dimensions}",
                                 node.inst.inst_src_ref
                             )
-                        f.write(f"#define {node.inst_name} ((volatile {type_name} *){addr:#x}UL)\n")
+                        f.write(f"#define {kwf(node.inst_name)} ((volatile {type_name} *){addr:#x}UL)\n")
                     else:
-                        f.write(f"#define {node.inst_name} (*(volatile {type_name} *){addr:#x}UL)\n")
+                        f.write(f"#define {kwf(node.inst_name)} (*(volatile {type_name} *){addr:#x}UL)\n")
 
             # Stream footer via jinja
             template = self.ds.jj_env.get_template("footer.h")
@@ -290,7 +296,11 @@ class HeaderGenerator(RDLListener):
                     if self.ds.std.anon_unions:
                         self.write("};\n")
                     else:
-                        self.write(f"}} {child.inst_name}_{partner_reg_name};\n")
+                        # kwf() on the composed union member name. The two halves
+                        # are joined with '_', so the result can still land on a
+                        # reserved word (e.g. registers "static" + "assert" giving
+                        # "static_assert", or "thread" + "local").
+                        self.write(f"}} {kwf(f'{child.inst_name}_{partner_reg_name}')};\n")
                     skipme.add(partner_reg_name)
                 else:
                     self.write_reg_struct_member(child)
@@ -315,11 +325,23 @@ class HeaderGenerator(RDLListener):
         self.write(f"uint8_t RESERVED_{start_offset:x}_{start_offset + size - 1:x}[{size:#x}];\n")
 
 
+    def get_array_suffix(self, node: AddressableNode) -> str:
+        """Render an RDL array's dimensions as C declarator suffixes.
+
+        `str(node.array_dimensions)` was used directly. That happens to produce
+        valid C for a one-dimensional array -- `str([4])` is "[4]" -- but for
+        anything higher it produces "[2, 3]", which is not a valid C array
+        declarator (the bound must be an assignment-expression; "2, 3" is a comma
+        expression). Multi-dimensional arrays therefore emitted headers that
+        failed to compile. Each dimension needs its own bracket pair.
+        """
+        if not node.is_array or node.array_dimensions is None:
+            return ""
+        return "".join(f"[{dim}]" for dim in node.array_dimensions)
+
+
     def write_reg_struct_member(self, node: RegNode) -> None:
-        if node.is_array:
-            array_suffix = str(node.array_dimensions)
-        else:
-            array_suffix = ""
+        array_suffix = self.get_array_suffix(node)
 
         if self.ds.generate_bitfields:
             struct_name = self.get_struct_name(node)
@@ -336,10 +358,7 @@ class HeaderGenerator(RDLListener):
 
 
     def write_group_struct_member(self, node: AddressableNode) -> None:
-        if node.is_array:
-            array_suffix = str(node.array_dimensions)
-        else:
-            array_suffix = ""
+        array_suffix = self.get_array_suffix(node)
 
         struct_name = self.get_struct_name(node)
         self.write(f"{struct_name} {kwf(node.inst_name)}{array_suffix};\n")

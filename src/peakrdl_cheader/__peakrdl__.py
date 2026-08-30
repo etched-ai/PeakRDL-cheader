@@ -94,6 +94,13 @@ class Exporter(ExporterSubcommandPlugin):
         arg_group.add_argument(
             "--subword-size",
             type=int,
+            # Constrain the value here rather than letting it reach DesignState.
+            # design_state.py enforces the same set with a bare `assert`, which is
+            # both a stack trace instead of a usage message and -- under `python
+            # -O`, where asserts are stripped -- no check at all. An unvalidated
+            # value such as 24 silently produced "uint24_t" members in the
+            # generated header, or a ZeroDivisionError for 0.
+            choices=[8, 16, 32, 64],
             default=None,
             help="""
             C's <stdint.h> types only extend up to 64-bit types.
