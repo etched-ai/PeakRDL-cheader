@@ -49,7 +49,16 @@ class DesignState:
         # type. Therefore it must be represented by an array of subwords
         self.wide_reg_subword_size: int
         self.wide_reg_subword_size = kwargs.pop("wide_reg_subword_size", 32)
-        assert self.wide_reg_subword_size in {8, 16, 32, 64}
+        # Raise rather than assert. `assert` is removed entirely when Python runs
+        # with -O, so under optimisation an out-of-range value passed straight
+        # through and the generator emitted non-existent stdint types such as
+        # "uint24_t". This class is also usable as a library API, so the CLI's
+        # `choices=` is not the only entry point.
+        if self.wide_reg_subword_size not in {8, 16, 32, 64}:
+            raise ValueError(
+                "wide_reg_subword_size must be one of 8, 16, 32 or 64; got "
+                f"{self.wide_reg_subword_size!r}"
+            )
 
         self.explode_top: bool
         self.explode_top = kwargs.pop("explode_top", False)
